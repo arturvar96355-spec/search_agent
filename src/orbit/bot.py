@@ -13,8 +13,8 @@
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import os
+import sys
 import time
 from contextlib import contextmanager
 
@@ -802,6 +802,33 @@ def run(poll_timeout: int = POLL_TIMEOUT) -> None:
         _run(settings, poll_timeout)
 
 
+def _lock_file(handle) -> None:
+    """Блокировка файла: на Windows через msvcrt, на Linux и Mac через fcntl.
+
+    Не удалось взять замок, значит OSError.
+    """
+    if sys.platform == "win32":
+        import msvcrt
+
+        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def _unlock_file(handle) -> None:
+    if sys.platform == "win32":
+        import msvcrt
+
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
 @contextmanager
 def single_instance(name: str):
     """Не даёт запустить второго бота на той же базе.
@@ -813,7 +840,7 @@ def single_instance(name: str):
     handle = path.open("w")
     try:
         try:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            _lock_file(handle)
         except OSError:
             yield False
             return
@@ -822,7 +849,7 @@ def single_instance(name: str):
         try:
             yield True
         finally:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            _unlock_file(handle)
     finally:
         handle.close()
 

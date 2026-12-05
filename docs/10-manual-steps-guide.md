@@ -42,3 +42,19 @@
 - Домен для рассылок, ящик, SPF/DKIM/DMARC, прогрев (перед фазой 2).
 - VPS в РФ (когда понадобится работа 24/7).
 - Консультация юриста (РКН, согласия, текст отказа).
+
+## Шаг 5. Запустить проект на вашем компьютере (Windows)
+
+Данные владельца: бот @kovagor_searchagent_bot, Telegram ID 1702686401. Токен бота в чат и в GitHub не отправляем, он вписывается только в файл `.env` на вашем компьютере.
+
+1. **Скачать свежий код.** GitHub Desktop → репозиторий search_agent → сверху «Current Branch» → выберите ветку `claude/amazing-turing-wlm2ld` → «Fetch origin» → «Pull origin». Папка проекта: Repository → «Show in Explorer».
+2. **Открыть PowerShell в папке проекта.** В Проводнике в папке проекта нажмите на адресную строку, напишите `powershell`, Enter.
+3. **Создать окружение и поставить зависимости** (по одной команде, ждать конца каждой):
+   `python -m venv .venv`
+   `.venv\Scripts\pip install -e ".[dev]"`
+4. **Создать файл .env.** Команда: `copy .env.example .env`, затем `notepad .env`. Впишите после знака равно (без пробелов и кавычек):
+   `TELEGRAM_BOT_TOKEN=` ваш токен из @BotFather (длинная строка с двоеточием)
+   `TELEGRAM_CHAT_ID=1702686401`
+   Сохраните (Ctrl+S) и закройте блокнот. Остальное не трогайте.
+5. **Проверить тесты:** `.venv\Scripts\python -m pytest -q`. Ожидаемо: около 953 passed и 18 failed (эти 18 ждут проект бирж, это нормально).
+6. **Запустить бота:** `.venv\Scripts\orbit bot`. В Telegram откройте бота и нажмите Start. Остановить: Ctrl+C в PowerShell.

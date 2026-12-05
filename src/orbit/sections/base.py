@@ -19,6 +19,7 @@ from loguru import logger
 
 from .. import llm, mailcheck, outreach
 from ..config import get_settings
+from ..dossier import messenger_links
 from ..models import (
     STAGE_ICONS,
     STAGE_TITLES,
@@ -373,6 +374,8 @@ def card(tab: Tab, store: Store, arg: str) -> Screen:
         lines.append("Из отзывов: " + esc("; ".join(str(c) for c in complaints[:2])))
     if contact.source_url:
         lines.append(f'<a href="{esc(contact.source_url)}">Карточка на карте</a>')
+    if contact.meta.get("written_via"):
+        lines.append(f"Написали вручную: {esc(contact.meta['written_via'])}")
     if contact.note:
         lines.append(f"\nЗаметка: {esc(contact.note)}")
 
@@ -398,6 +401,12 @@ def card(tab: Tab, store: Store, arg: str) -> Screen:
     elif contact.reachable:
         rows.append([("✍️ Написать письмо", _btn(tab, "gen", f"{contact.pk}{tail}"))])
 
+    # Ссылки «написать» (WhatsApp, Telegram, VK) — кнопками, в один ряд.
+    links = messenger_links(contact)
+    if links:
+        rows.append([(label, f"url:{url}") for label, url in links[:3]])
+    if contact.stage in (Stage.NEW, Stage.QUEUED):
+        rows.append([("✍️ Написал", _btn(tab, "mark", f"written:{contact.pk}{tail}"))])
     rows.append([("🚫 Не писать", _btn(tab, "dead", f"{contact.pk}{tail}")),
                  ("💬 Ответил", _btn(tab, "mark", f"replied:{contact.pk}{tail}"))])
     rows.append([("📞 Готов к созвону", _btn(tab, "mark", f"call:{contact.pk}{tail}")),

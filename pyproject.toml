@@ -21,6 +21,9 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8.2", "ruff>=0.5"]
+# Сбор лидов с Яндекс.Карт и 2ГИС через браузер. После установки один раз:
+#   .venv\Scripts\playwright install chromium
+browser = ["playwright>=1.45"]
 
 # Вкладка «Фриланс» читает базу биржи напрямую, то есть Orbit зависит от
 # соседнего проекта. В зависимостях его нет и быть не может: это не пакет с

@@ -890,3 +890,51 @@ def test_a_switched_on_but_broken_channel_is_not_green(store, monkeypatch):
     labels = [text for row in screen.rows for text, _code in row]
     assert not any("🟢" in text for text in labels), labels
     assert any("не шлёт" in text for text in labels), labels
+
+
+# --- «Написал» и ссылки на мессенджеры (задача 3) -----------------------------
+
+def _labels(screen):
+    return [label for row in screen.rows for label, _data in row]
+
+
+def test_phone_card_has_messenger_links_and_written_button(store, company):
+    company.meta.update({"whatsapp": "https://wa.me/79181234567", "vk": "https://vk.com/smile"})
+    company.site = None
+    store.upsert_contact(company)
+    screen = clients.phones(store, "0")
+    _check(screen)
+    buttons = dict((label, data) for row in screen.rows for label, data in row)
+    assert buttons["💬 WhatsApp"] == "url:https://wa.me/79181234567"
+    assert buttons["🔵 VK"] == "url:https://vk.com/smile"
+    assert any("Написал" in label for label in buttons)
+
+
+def test_whatsapp_by_number_only_for_mobile(store, company):
+    company.site = None
+    company.phones = ["+79181234567"]
+    store.upsert_contact(company)
+    assert "💬 WhatsApp по номеру?" in _labels(clients.phones(store, "0"))
+
+
+def test_written_asks_channel_then_moves_stage(store, filled):
+    pk = filled["company"]
+    screen = clients.handle(store, "wrote", f"{pk}:0")
+    _check(screen)
+    assert "WhatsApp" in _labels(screen)
+    screen = clients.handle(store, "via", f"wa:{pk}:0")
+    contact = store.get_contact(pk)
+    assert contact.stage is Stage.WRITTEN
+    assert contact.meta["written_via"] == "WhatsApp"
+    assert "Пусто" in screen.text  # ушла из обзвона: писать второй раз не будем
+
+
+def test_general_card_has_written_button_and_marks(store, filled):
+    pk = filled["company"]
+    screen = base.card(clients.TAB, store, str(pk))
+    _check(screen)
+    data = dict((label, d) for row in screen.rows for label, d in row)
+    assert "✍️ Написал" in data
+    clients.handle(store, "mark", f"written:{pk}")
+    assert store.get_contact(pk).stage is Stage.WRITTEN
+    assert "✍️ Написал" not in _labels(base.card(clients.TAB, store, str(pk)))

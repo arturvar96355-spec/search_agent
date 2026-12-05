@@ -88,6 +88,21 @@ class Settings(BaseSettings):
     # заявку: поле «телефон» на них обязательное.
     contact_phone: str | None = None
 
+    # --- Сбор лидов с карт (src/orbit/sources) ---
+    # Сколько компаний за один прогон. Жёсткий потолок 50 зашит в код.
+    collect_max_per_run: int = 20
+    # Пауза между карточками, секунд (плюс случайная добавка до половины).
+    collect_delay: float = 8.0
+    # false = окно браузера видно: можно самому решить капчу, если появится.
+    collect_headless: bool = False
+    # Сколько ждать загрузку страницы, секунд.
+    collect_timeout: float = 45.0
+
+    # --- «Мозг»: кто пишет тексты (src/orbit/brain.py) ---
+    # auto: есть ключ API → пишет модель (L2), нет ключа или проверка текста
+    # не прошла → задание для чата Pro (L0). l0: всегда только задание.
+    brain_level: str = "auto"
+
     db_path: Path = PROJECT_ROOT / "data" / "orbit.db"
     log_file: Path | None = None
 

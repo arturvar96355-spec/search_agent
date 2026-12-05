@@ -303,6 +303,74 @@ def task_cmd(
     typer.echo(f"Готово заданий: {len(tasks)}. Папка: {out_dir}")
 
 
+@app.command("collect")
+def collect_cmd(
+    query: str = typer.Argument(..., help="Что ищем, например «детейлинг»"),
+    city: str = typer.Argument(..., help="Город, например «Сочи»"),
+    source: str = typer.Option("yandex", help="yandex или 2gis"),
+    limit: int = typer.Option(10, help="Сколько компаний собрать (не больше COLLECT_MAX_PER_RUN)"),
+) -> None:
+    """Собирает компании с карт (браузер) и кладёт в базу. Телефоны — только на вашем компьютере."""
+    from .sources import run
+
+    store = _store()
+    try:
+        result = run.collect(source, query, city, limit, store=store)
+    except (RuntimeError, ValueError) as exc:
+        typer.echo(str(exc))
+        raise typer.Exit(1) from None
+    finally:
+        store.close()
+    typer.echo(result.summary())
+
+
+@app.command("draft")
+def draft_cmd(
+    kind: str = typer.Option("client", help="client или partner"),
+    limit: int = typer.Option(10, help="Сколько компаний за раз"),
+) -> None:
+    """Пишет первые сообщения новым компаниям: моделью (L2) или заданием для чата (L0)."""
+    from . import brain
+
+    settings = get_settings()
+    out_dir = settings.db_path.parent / "drafts"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    store = _store()
+    try:
+        contacts = store.contacts(_kind(kind), Stage.NEW, limit=limit)
+        if not contacts:
+            typer.echo("Новых компаний нет. Сначала соберите: orbit collect «запрос» «город»")
+            return
+        for contact in contacts:
+            result = brain.draft(contact)
+            safe = "".join(ch if ch.isalnum() else "_" for ch in contact.name)[:40]
+            path = out_dir / f"{contact.pk:03d}_{safe}_{result.level}.txt"
+            path.write_text(result.file_text(), encoding="utf-8")
+            if result.level == "L2":
+                store.update_meta(contact.pk, {"draft_text": result.text, "draft_channel": result.channel})
+            typer.echo(f"{result.level}  {contact.name}  → {path}")
+            for problem in result.problems:
+                typer.echo(f"      ! {problem}")
+    finally:
+        store.close()
+    typer.echo(f"Папка с текстами: {out_dir}")
+
+
+@app.command("brain-check")
+def brain_check() -> None:
+    """Проверяет ключ Anthropic: отвечает ли модель (стоит доли цента)."""
+    from . import llm
+
+    settings = get_settings()
+    if not settings.anthropic_api_key:
+        typer.echo("Ключа нет: тексты готовятся как задания для чата Pro (L0). См. docs/10, шаг 9.")
+        raise typer.Exit(1)
+    ok, reason = llm.ping()
+    typer.echo(f"Модель {settings.anthropic_model}: " + ("отвечает, всё в порядке" if ok else reason))
+    if not ok:
+        raise typer.Exit(1)
+
+
 @app.command()
 def status() -> None:
     """Короткая сводка: что в базе и что настроено."""

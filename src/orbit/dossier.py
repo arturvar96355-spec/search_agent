@@ -138,3 +138,29 @@ def build_dossier(contact: Contact) -> Dossier:
     elif contact.url:
         facts.append(Fact(f"Сайт: {contact.url}", contact.url))
     return Dossier(contact=contact, segment=segment_of(contact), facts=facts)
+
+
+def messenger_links(contact: Contact) -> list[tuple[str, str]]:
+    """Кнопки «написать» для карточки: (подпись, ссылка).
+
+    WhatsApp и VK берём из карточки на карте. Если WhatsApp там не указан, но
+    номер мобильный, даём кнопку «WhatsApp по номеру?»: откроется чат, если он
+    есть. Это кнопка, а не факт, в тексты сообщений она не попадает.
+    """
+    from .sources.parse import whatsapp_link
+
+    meta = contact.meta or {}
+    links: list[tuple[str, str]] = []
+    whatsapp = str(meta.get("whatsapp") or "")
+    if whatsapp:
+        links.append(("💬 WhatsApp", whatsapp if whatsapp.startswith("http") else f"https://wa.me/{whatsapp}"))
+    else:
+        guess = whatsapp_link(contact.primary_phone)
+        if guess:
+            links.append(("💬 WhatsApp по номеру?", guess))
+    if contact.best_telegram:
+        links.append(("✈️ Telegram", f"https://t.me/{contact.best_telegram.lstrip('@')}"))
+    vk = str(meta.get("vk") or "")
+    if vk:
+        links.append(("🔵 VK", vk if vk.startswith("http") else f"https://vk.com/{vk}"))
+    return links

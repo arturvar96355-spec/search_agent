@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from loguru import logger
 
+from ..dossier import messenger_links
 from ..models import Kind, Stage
 from ..registry import Health, Section
 from ..store import Store, now_msk
@@ -66,6 +67,10 @@ def handle(store: Store, action: str, arg: str) -> Screen:
         return call_tip(store, arg)
     if action == "skip":
         return mark_not_ours(store, arg)
+    if action == "wrote":
+        return ask_written_via(store, arg)
+    if action == "via":
+        return save_written(store, arg)
     return base.route(TAB, store, action, arg)
 
 
@@ -145,11 +150,17 @@ def phones(store: Store, arg: str) -> Screen:
         lines += [f"• {esc(str(c))}" for c in complaints[:3]]
     if contact.note:
         lines += ["", f"<b>С чего начать:</b> {esc(contact.note)}"]
+    if contact.meta.get("draft_text"):
+        lines += ["", "<b>Готовый текст:</b>", esc(str(contact.meta["draft_text"]))]
 
     # Номер в списке едет в кнопке: без него любое действие возвращало
     # владельца на первую карточку, и до восьмой компании приходилось
     # листать заново.
+    links = messenger_links(contact)
     rows = [
+        [(label, f"url:{url}") for label, url in links[:2]],
+        [(label, f"url:{url}") for label, url in links[2:]],
+        [("✍️ Написал", f"c:wrote:{contact.pk}:{index}")],
         [("✅ Позвонил", f"c:called:{contact.pk}:{index}"),
          ("📅 Перезвонить", f"c:later:{contact.pk}:{index}")],
         [("🚫 Не подходит", f"c:skip:{contact.pk}:{index}"),
@@ -226,6 +237,48 @@ def save_result(store: Store, arg: str) -> Screen:
     # с того места, где остановился.
     screen = phones(store, index)
     screen.alert = f"Записал: {short}"
+    return screen
+
+
+# Куда написали руками. Код короткий: он едет в callback_data (64 байта).
+WRITTEN_VIA: dict[str, str] = {
+    "wa": "WhatsApp",
+    "tg": "Telegram",
+    "vk": "VK",
+    "ot": "другое",
+}
+WRITTEN_AT = "written_at"
+
+
+def ask_written_via(store: Store, arg: str) -> Screen:
+    """«Написал»: спрашиваем, куда именно, чтобы потом считать ответы по каналам."""
+    pk, index = _pk_and_index(arg)
+    contact = store.get_contact(pk)
+    if contact is None:
+        return phones(store, index)
+    rows = [[(name, f"c:via:{code}:{pk}:{index}")] for code, name in WRITTEN_VIA.items()]
+    rows.append([("⬅️ Назад", f"c:ph:{index}")])
+    return Screen(f"<b>✍️ {esc(contact.name)}</b>\n\nКуда написали?", rows)
+
+
+def save_written(store: Store, arg: str) -> Screen:
+    """Записывает «написал руками»: стадия «Написали», канал и время.
+
+    Компания уходит из списка обзвона (там только новые), а в карточке и в
+    сводке видно, что ей уже писали, — второй раз не напишем по ошибке.
+    """
+    code, _, rest = arg.partition(":")
+    pk, index = _pk_and_index(rest)
+    contact = store.get_contact(pk)
+    if contact is None or code not in WRITTEN_VIA:
+        return phones(store, index)
+    via = WRITTEN_VIA[code]
+    store.update_meta(pk, {WRITTEN_AT: now_msk(), "written_via": via})
+    store.log_event(pk, "manual", f"написал вручную: {via}")
+    store.set_stage(pk, Stage.WRITTEN, f"написал вручную ({via})")
+    logger.info("Написал вручную «{}»: {}", contact.name, via)
+    screen = phones(store, index)
+    screen.alert = f"Отметил: написал в {via}"
     return screen
 
 

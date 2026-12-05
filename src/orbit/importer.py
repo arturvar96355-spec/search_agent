@@ -155,7 +155,9 @@ def org_to_contact(row: dict) -> Contact | None:
         kind=Kind.CLIENT,
         key=key,
         name=name,
-        city=_city_from(address),
+        # Источники с карт (src/orbit/sources) знают город точно и кладут его
+        # отдельной колонкой; у старых выгрузок город достаём из адреса.
+        city=_clean(row.get("city")) or _city_from(address),
         site=site or None,
         emails=_emails(row.get("email")) + _emails(row.get("emails")),
         phones=phones,

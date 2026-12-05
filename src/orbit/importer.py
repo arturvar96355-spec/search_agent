@@ -140,7 +140,9 @@ def org_to_contact(row: dict) -> Contact | None:
         "rating": _clean(row.get("rating")),
         "reviews": _clean(row.get("reviews_count")),
         "complaints": [c.strip() for c in complaints][:5],
-        "has_site": "есть" if site else "нет, только карточка",
+        # Колонки website нет вовсе: сайт ещё никто не проверял. Писать «нет»
+        # в таком случае нельзя, это была бы выдумка.
+        "has_site": "есть" if site else ("нет, только карточка" if "website" in row else "не проверено"),
         "address": address,
         "entity": _clean(row.get("entity_type")),
         "director": _clean(row.get("director")),

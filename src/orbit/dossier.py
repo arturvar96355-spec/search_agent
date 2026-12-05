@@ -32,7 +32,12 @@ def segment_of(contact: Contact) -> Segment | None:
     if contact.kind is Kind.PARTNER:
         return Segment.C
     if contact.kind is Kind.CLIENT:
-        return Segment.B if contact.site else Segment.A
+        if contact.site:
+            return Segment.B
+        # «Нет сайта» подтверждаем только проверкой, а не отсутствием данных.
+        if str((contact.meta or {}).get("has_site", "")).startswith("нет"):
+            return Segment.A
+        return None  # сайт не проверен: сначала уточнить
     return None
 
 
@@ -74,6 +79,8 @@ class Dossier:
         lines = [f"Досье: {contact.name}"]
         if self.segment:
             lines.append(f"Сегмент: {SEGMENT_TITLES[self.segment]}")
+        elif contact.kind is Kind.CLIENT:
+            lines.append("Сегмент: не определён, сначала проверьте, есть ли у компании сайт")
         if contact.city:
             lines.append(f"Город: {contact.city}")
         lines.append(f"Как связаться: {_channel_title(contact)}")
@@ -120,7 +127,8 @@ def build_dossier(contact: Contact) -> Dossier:
         reviews = f", отзывов: {meta['reviews']}" if meta.get("reviews") else ""
         add(f"Рейтинг {meta['rating']}{reviews}")
     if not contact.site:
-        add("Сайта в карточке нет")
+        if str(meta.get("has_site", "")).startswith("нет"):
+            add("Сайта в карточке нет")
     elif contact.url:
         facts.append(Fact(f"Сайт: {contact.url}", contact.url))
     return Dossier(contact=contact, segment=segment_of(contact), facts=facts)

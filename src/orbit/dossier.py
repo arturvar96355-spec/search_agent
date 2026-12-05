@@ -126,6 +126,12 @@ def build_dossier(contact: Contact) -> Dossier:
     if meta.get("rating"):
         reviews = f", отзывов: {meta['reviews']}" if meta.get("reviews") else ""
         add(f"Рейтинг {meta['rating']}{reviews}")
+    if meta.get("whatsapp"):
+        add(f"WhatsApp: {meta['whatsapp']}")
+    if meta.get("vk"):
+        add(f"VK: {meta['vk']}")
+    if meta.get("note"):
+        add(str(meta["note"]))
     if not contact.site:
         if str(meta.get("has_site", "")).startswith("нет"):
             add("Сайта в карточке нет")

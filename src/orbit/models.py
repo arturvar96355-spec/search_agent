@@ -207,10 +207,13 @@ def normalize_telegram(raw: str) -> str | None:
     value = (raw or "").strip()
     if not value:
         return None
-    match = re.search(r"(?:t\.me/|telegram\.me/|@)([A-Za-z0-9_]{4,32})", value)
+    # Ник в Telegram начинается с буквы. «t.me/79882889188» это ссылка по
+    # номеру телефона, «t.me/+abc» это приглашение в группу: человека по ним
+    # не найти, ником они не считаются.
+    match = re.search(r"(?:t\.me/|telegram\.me/|@)([A-Za-z][A-Za-z0-9_]{3,31})", value)
     if match:
         return "@" + match.group(1)
-    if re.fullmatch(r"[A-Za-z0-9_]{4,32}", value):
+    if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{3,31}", value):
         return "@" + value
     return None
 

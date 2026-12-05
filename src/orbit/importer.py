@@ -144,6 +144,9 @@ def org_to_contact(row: dict) -> Contact | None:
         # в таком случае нельзя, это была бы выдумка.
         "has_site": "есть" if site else ("нет, только карточка" if "website" in row else "не проверено"),
         "address": address,
+        "whatsapp": _clean(row.get("whatsapp")),
+        "vk": _clean(row.get("vk")),
+        "note": _clean(row.get("note")),
         "entity": _clean(row.get("entity_type")),
         "director": _clean(row.get("director")),
     }

@@ -358,15 +358,11 @@ def draft_cmd(
 
 @app.command("brain-check")
 def brain_check() -> None:
-    """Проверяет ключ Anthropic: отвечает ли модель (стоит доли цента)."""
-    from . import llm
+    """Проверяет ключ модели (Anthropic или OpenRouter): отвечает ли (стоит доли цента)."""
+    from . import brain
 
-    settings = get_settings()
-    if not settings.anthropic_api_key:
-        typer.echo("Ключа нет: тексты готовятся как задания для чата Pro (L0). См. docs/10, шаг 9.")
-        raise typer.Exit(1)
-    ok, reason = llm.ping()
-    typer.echo(f"Модель {settings.anthropic_model}: " + ("отвечает, всё в порядке" if ok else reason))
+    ok, message = brain.check_connection()
+    typer.echo(message)
     if not ok:
         raise typer.Exit(1)
 
@@ -391,7 +387,9 @@ def status() -> None:
                 typer.echo(f"  {row['address']} — {row['reason']}")
 
         typer.echo(f"\nпочта: {'настроена' if settings.smtp_ready else 'НЕ настроена'}")
-        typer.echo(f"ключ модели: {'есть' if settings.anthropic_api_key else 'НЕТ'}")
+        from . import brain
+
+        typer.echo(f"модель для текстов: {brain.provider_title()}")
         typer.echo(f"токен бота: {'есть' if settings.telegram_bot_token else 'НЕТ'}")
         typer.echo(f"база: {settings.db_path}")
     finally:

@@ -1,7 +1,8 @@
 """«Мозг»: кто пишет первое сообщение компании.
 
 Уровни (docs/11):
-- L2 — пишет модель через API Anthropic. Нужен ключ ANTHROPIC_API_KEY в .env.
+- L2 — пишет модель Claude. Два способа доступа (BRAIN_PROVIDER в .env):
+  ключ Anthropic (ANTHROPIC_API_KEY) или посредник OpenRouter (OPENROUTER_API_KEY).
 - L0 — запасной: программа собирает задание, вы вставляете его в чат Claude Pro.
 
 Порядок: если ключ есть, пробуем L2. Текст модели проверяет КОД (а не просьба
@@ -94,12 +95,10 @@ def l2_unavailable() -> str | None:
     settings = get_settings()
     if settings.brain_level.strip().lower() == "l0":
         return "выбран L0"
-    if not settings.anthropic_api_key:
-        return "ключа API нет (это нормально, см. docs/10, шаг 9)"
-    if not llm._anthropic_installed():
-        return "пакет anthropic не установлен"
+    if provider() is None:
+        return "ключа API нет (это нормально, см. docs/10, шаги 9 и 9а)"
     if llm.money_ran_out_recently():
-        return "на счёте Anthropic кончились деньги"
+        return "на счёте модели кончились деньги"
     return None
 
 
@@ -150,34 +149,154 @@ def build_request(contact: Contact, dossier: Dossier, channel: str, problems: li
     return "\n".join(lines)
 
 
-def _ask_model(
-    contact: Contact, dossier: Dossier, channel: str, problems: list[str]
-) -> tuple[dict, str | None]:
-    """Один запрос к модели. (ответ, ошибка)."""
+def provider() -> str | None:
+    """Кто сейчас «мозг» L2: anthropic, openrouter или None (только L0).
+
+    BRAIN_PROVIDER=auto: ключ Anthropic, если вписан, иначе ключ OpenRouter.
+    """
     settings = get_settings()
-    system_prompt = llm.build_prompt(contact.kind)
-    if not system_prompt:
-        return {}, "нет базы знаний knowledge/*.md"
+    choice = settings.brain_provider.strip().lower()
+    has_anthropic = bool(settings.anthropic_api_key)
+    has_openrouter = bool(settings.openrouter_api_key)
+    if choice == "anthropic":
+        return "anthropic" if has_anthropic else None
+    if choice == "openrouter":
+        return "openrouter" if has_openrouter else None
+    if has_anthropic:
+        return "anthropic"
+    return "openrouter" if has_openrouter else None
+
+
+def provider_title() -> str:
+    settings = get_settings()
+    name = provider()
+    if name == "anthropic":
+        return f"Anthropic, модель {settings.anthropic_model}"
+    if name == "openrouter":
+        return f"OpenRouter, модель {settings.openrouter_model}"
+    return "нет (L0)"
+
+
+class ModelError(Exception):
+    """Модель не ответила. Текст — уже понятная владельцу причина."""
+
+
+def complete(system_prompt: str, user_text: str, *, max_tokens: int = 4000) -> str:
+    """Один запрос к модели через выбранного провайдера. Возвращает текст ответа."""
+    name = provider()
+    if name == "openrouter":
+        return _openrouter(system_prompt, user_text, max_tokens)
+    if name == "anthropic":
+        return _anthropic(system_prompt, user_text, max_tokens)
+    raise ModelError("ключа API нет")
+
+
+def _anthropic(system_prompt: str, user_text: str, max_tokens: int) -> str:
+    settings = get_settings()
+    if not llm._anthropic_installed():
+        raise ModelError("пакет anthropic не установлен")
     client = llm._client(settings, timeout=llm.api_timeout(), retries=llm.API_RETRIES)
     try:
         response = client.messages.create(
             model=settings.anthropic_model,
-            max_tokens=4000,
+            max_tokens=max_tokens,
             # Короткий текст по готовым правилам: глубоко думать не нужно, а
             # каждое «размышление» стоит денег.
             output_config={"effort": "low"},
             system=[{"type": "text", "text": system_prompt, "cache_control": {"type": "ephemeral"}}],
-            messages=[{"role": "user", "content": build_request(contact, dossier, channel, problems)}],
+            messages=[{"role": "user", "content": user_text}],
         )
     except Exception as exc:  # noqa: BLE001 — любая беда API = переход на L0
         if llm.out_of_money(exc):
             llm.note_out_of_money(exc)
-            return {}, "на счёте Anthropic кончились деньги"
-        return {}, f"API не ответил: {llm._short_error(exc)}"
-
+            raise ModelError("на счёте Anthropic кончились деньги") from exc
+        raise ModelError(f"API не ответил: {llm._short_error(exc)}") from exc
     if response.stop_reason == "refusal":
-        return {}, "модель отказалась писать этот текст"
-    text = "\n".join(block.text for block in response.content if getattr(block, "type", "") == "text")
+        raise ModelError("модель отказалась писать этот текст")
+    return "\n".join(block.text for block in response.content if getattr(block, "type", "") == "text")
+
+
+OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+
+
+def _openrouter(system_prompt: str, user_text: str, max_tokens: int) -> str:
+    """OpenRouter: посредник, через которого доступны модели Claude.
+
+    Запросы идут через сервер OpenRouter. По умолчанию просим только
+    провайдеров с нулевым хранением данных (provider.zdr, OPENROUTER_ZDR=true):
+    в запросе есть данные о компаниях, лишний раз их хранить незачем.
+    """
+    import httpx
+
+    settings = get_settings()
+    payload: dict = {
+        "model": settings.openrouter_model,
+        "max_tokens": max_tokens,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_text},
+        ],
+    }
+    if settings.openrouter_zdr:
+        payload["provider"] = {"zdr": True}
+    headers = {
+        "Authorization": f"Bearer {settings.openrouter_api_key}",
+        "X-Title": "KOVAGOR search agent",
+    }
+    try:
+        response = httpx.post(OPENROUTER_URL, json=payload, headers=headers, timeout=llm.api_timeout())
+    except httpx.HTTPError as exc:
+        raise ModelError(f"не достучались до OpenRouter: {type(exc).__name__}") from exc
+    if response.status_code != 200:
+        raise ModelError(_openrouter_error(response.status_code, response.text))
+    try:
+        data = response.json()
+        choice = data["choices"][0]
+        text = choice["message"].get("content") or ""
+    except (ValueError, KeyError, IndexError, TypeError) as exc:
+        raise ModelError("OpenRouter вернул непонятный ответ") from exc
+    if choice.get("finish_reason") == "refusal" or (not text and choice.get("message", {}).get("refusal")):
+        raise ModelError("модель отказалась писать этот текст")
+    return text
+
+
+def _openrouter_error(status: int, body: str) -> str:
+    low = (body or "").lower()
+    if status == 402 or "insufficient credits" in low:
+        llm.note_out_of_money(RuntimeError("OpenRouter: insufficient credits"))
+        return "на счёте OpenRouter кончились деньги"
+    if status in (401, 403):
+        return "ключ OpenRouter не принят: проверьте OPENROUTER_API_KEY"
+    if status == 404 or "no endpoints" in low:
+        return ("модель не найдена или нет провайдера без хранения данных: "
+                "проверьте OPENROUTER_MODEL (или поставьте OPENROUTER_ZDR=false)")
+    if status == 429:
+        return "OpenRouter: слишком много запросов, попробуйте позже"
+    return f"OpenRouter ответил ошибкой {status}"
+
+
+def check_connection() -> tuple[bool, str]:
+    """Отвечает ли модель. Стоит доли цента."""
+    if provider() is None:
+        return False, "ключа нет: тексты готовятся как задания для чата Pro (L0)"
+    try:
+        complete("Отвечай одним словом.", "Скажи: да", max_tokens=200)
+    except ModelError as exc:
+        return False, str(exc)
+    return True, f"{provider_title()}: отвечает, всё в порядке"
+
+
+def _ask_model(
+    contact: Contact, dossier: Dossier, channel: str, problems: list[str]
+) -> tuple[dict, str | None]:
+    """Один запрос к модели. (ответ, ошибка)."""
+    system_prompt = llm.build_prompt(contact.kind)
+    if not system_prompt:
+        return {}, "нет базы знаний knowledge/*.md"
+    try:
+        text = complete(system_prompt, build_request(contact, dossier, channel, problems))
+    except ModelError as exc:
+        return {}, str(exc)
     try:
         data = llm.extract_json(text)
     except (ValueError, json.JSONDecodeError):

@@ -148,3 +148,97 @@ def test_brain_level_l0_forces_manual(lead, with_key, monkeypatch):
     config.get_settings.cache_clear()
     result = brain.draft(lead)
     assert result.level == "L0" and result.problems == []
+
+
+# --- OpenRouter ---------------------------------------------------------------
+
+class FakeHttp:
+    def __init__(self, status=200, answer=None, raw=None):
+        self.status, self.answer, self.raw = status, answer, raw
+        self.calls = []
+
+    def __call__(self, url, json=None, headers=None, timeout=None):  # noqa: A002 — как у httpx
+        import json as js
+
+        self.calls.append({"url": url, "json": json, "headers": headers})
+        content = js.dumps(self.answer, ensure_ascii=False) if self.answer is not None else ""
+        body = self.raw if self.raw is not None else js.dumps(
+            {"choices": [{"message": {"content": content}, "finish_reason": "stop"}]}
+        )
+        return SimpleNamespace(status_code=self.status, text=body, json=lambda: js.loads(body))
+
+
+@pytest.fixture()
+def openrouter(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
+    config.get_settings.cache_clear()
+    llm._money_ran_out_at.clear()
+    yield
+    llm._money_ran_out_at.clear()
+
+
+def test_provider_choice(monkeypatch):
+    assert brain.provider() is None
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
+    config.get_settings.cache_clear()
+    assert brain.provider() == "openrouter"
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
+    config.get_settings.cache_clear()
+    assert brain.provider() == "anthropic"  # auto: свой ключ Anthropic важнее
+    monkeypatch.setenv("BRAIN_PROVIDER", "openrouter")
+    config.get_settings.cache_clear()
+    assert brain.provider() == "openrouter"
+
+
+def test_openrouter_l2_with_zdr(lead, openrouter, monkeypatch):
+    import httpx
+
+    fake = FakeHttp(answer=_answer(GOOD))
+    monkeypatch.setattr(httpx, "post", fake)
+    result = brain.draft(lead)
+    assert result.level == "L2"
+    call = fake.calls[0]
+    assert call["url"] == brain.OPENROUTER_URL
+    assert call["headers"]["Authorization"] == "Bearer sk-or-test"
+    assert call["json"]["model"] == "anthropic/claude-haiku-5.5"
+    assert call["json"]["provider"] == {"zdr": True}
+    assert call["json"]["messages"][0]["role"] == "system"
+
+
+def test_openrouter_zdr_can_be_turned_off(lead, openrouter, monkeypatch):
+    import httpx
+
+    monkeypatch.setenv("OPENROUTER_ZDR", "false")
+    config.get_settings.cache_clear()
+    fake = FakeHttp(answer=_answer(GOOD))
+    monkeypatch.setattr(httpx, "post", fake)
+    brain.draft(lead)
+    assert "provider" not in fake.calls[0]["json"]
+
+
+@pytest.mark.parametrize("status, words", [
+    (402, "кончились деньги"),
+    (401, "ключ OpenRouter не принят"),
+    (404, "OPENROUTER_MODEL"),
+    (500, "ошибкой 500"),
+])
+def test_openrouter_errors_fall_back_to_l0(lead, openrouter, monkeypatch, status, words):
+    import httpx
+
+    monkeypatch.setattr(httpx, "post", FakeHttp(status=status, raw='{"error": {"message": "x"}}'))
+    result = brain.draft(lead)
+    assert result.level == "L0"
+    assert any(words in p for p in result.problems), result.problems
+
+
+def test_check_connection(openrouter, monkeypatch):
+    import httpx
+
+    monkeypatch.setattr(httpx, "post", FakeHttp(raw='{"choices": [{"message": {"content": "да"}}]}'))
+    ok, message = brain.check_connection()
+    assert ok and "OpenRouter" in message
+
+
+def test_check_connection_without_key():
+    ok, message = brain.check_connection()
+    assert not ok and "L0" in message

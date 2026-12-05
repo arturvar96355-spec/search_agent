@@ -102,6 +102,14 @@ class Settings(BaseSettings):
     # auto: есть ключ API → пишет модель (L2), нет ключа или проверка текста
     # не прошла → задание для чата Pro (L0). l0: всегда только задание.
     brain_level: str = "auto"
+    # Через кого ходить к модели: auto (Anthropic, если есть его ключ, иначе
+    # OpenRouter), anthropic или openrouter.
+    brain_provider: str = "auto"
+    # OpenRouter — посредник, через которого доступны модели Claude (docs/10, шаг 9а).
+    openrouter_api_key: str | None = None
+    openrouter_model: str = "anthropic/claude-haiku-5.5"
+    # true = только провайдеры, которые не хранят запросы (zero data retention).
+    openrouter_zdr: bool = True
 
     db_path: Path = PROJECT_ROOT / "data" / "orbit.db"
     log_file: Path | None = None

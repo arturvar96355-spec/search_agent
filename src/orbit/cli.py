@@ -279,6 +279,30 @@ def backup_cmd(
         raise typer.Exit(1)
 
 
+@app.command("task")
+def task_cmd(
+    kind: str = typer.Option("client", help="client или partner"),
+) -> None:
+    """Готовит задания для чата Claude Pro (уровень L0): по файлу на компанию."""
+    from . import l0
+
+    settings = get_settings()
+    out_dir = settings.db_path.parent / "tasks"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    store = _store()
+    try:
+        contacts = store.contacts(_kind(kind), limit=1000)
+    finally:
+        store.close()
+    tasks = l0.client_tasks(contacts)
+    for contact, text in tasks:
+        safe = "".join(ch if ch.isalnum() else "_" for ch in contact.name)[:40]
+        path = out_dir / f"{contact.pk:03d}_{safe}.txt"
+        path.write_text(text, encoding="utf-8")
+        typer.echo(f"{path}  ({l0.pick_channel(contact)})")
+    typer.echo(f"Готово заданий: {len(tasks)}. Папка: {out_dir}")
+
+
 @app.command()
 def status() -> None:
     """Короткая сводка: что в базе и что настроено."""
